@@ -98,10 +98,15 @@ async def sse_json(
     payload: dict[str, Any],
     timing: StreamTiming | None = None,
     base_url: str = "",
+    read_timeout_s: float | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """POST `payload` and yield each SSE `data:` JSON object as it arrives."""
     c = client(base_url or _origin(url))
-    async with c.stream("POST", url, headers=headers, json=payload) as resp:
+    timeout = c.timeout
+    if read_timeout_s is not None:
+        timeout = httpx.Timeout(timeout)
+        timeout.read = read_timeout_s
+    async with c.stream("POST", url, headers=headers, json=payload, timeout=timeout) as resp:
         if timing:
             timing.mark_headers()
         if resp.status_code >= 400:

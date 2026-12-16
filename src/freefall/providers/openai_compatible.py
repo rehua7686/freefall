@@ -53,6 +53,7 @@ class OpenAICompatibleProvider:
         vendor: str | None = None,
         think_off: bool = False,
         reasoning_effort: str = "",
+        read_timeout_s: float | None = None,
     ):
         if vendor:
             self.vendor = vendor
@@ -66,6 +67,7 @@ class OpenAICompatibleProvider:
         self.name = f"{self.vendor}:{model}"
         self._key = api_key
         self.base_url = base_url
+        self.read_timeout_s = read_timeout_s
         self.timing = StreamTiming()
         self.coordinate_space = model_space(model)
 
@@ -100,6 +102,7 @@ class OpenAICompatibleProvider:
             payload=self.payload(messages, images, max_tokens),
             timing=self.timing,
             base_url=self.base_url,
+            read_timeout_s=self.read_timeout_s,
         ):
             if "error" in ev:
                 err = ev["error"]
@@ -131,12 +134,14 @@ def is_ollama(vendor: str, base_url: str) -> bool:
 def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompatibleProvider:
     key_vendor = vendor if vendor in config.key_envs else "openai-compatible"
     base_url = config.base_url(vendor)
-    think_off = is_ollama(vendor, base_url) and not config.ollama_think(model)
+    ollama = is_ollama(vendor, base_url)
+    local_ollama = ollama and _is_loopback(urlsplit(base_url).hostname)
     return OpenAICompatibleProvider(
         model,
         config.api_key(key_vendor),
         base_url,
         vendor=vendor,
-        think_off=think_off,
+        think_off=ollama and not config.ollama_think(model),
         reasoning_effort=config.reasoning_effort,
+        read_timeout_s=config.ollama.get("read_timeout_s") if local_ollama else None,
     )

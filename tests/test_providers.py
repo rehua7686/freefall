@@ -28,7 +28,7 @@ def mock(monkeypatch):
             seen.append(request)
             return handler(request)
 
-        c = httpx.AsyncClient(transport=httpx.MockTransport(wrapped))
+        c = httpx.AsyncClient(transport=httpx.MockTransport(wrapped), timeout=_http.DEFAULT_TIMEOUT)
         monkeypatch.setattr(_http, "client", lambda base_url="": c)
         return seen
 
@@ -113,6 +113,28 @@ def test_openrouter_and_compatible(mock, monkeypatch):
     collect(local, images=())
     assert seen[1].url.host == "localhost" and seen[1].url.port == 11434
     assert "authorization" not in seen[1].headers
+
+
+@pytest.mark.parametrize(
+    ("vendor", "url", "setting", "read"),
+    [
+        ("ollama", "http://localhost:11434/v1", "", 60.0),
+        ("ollama", "http://127.0.0.1:9999/v1", "[ollama]\nread_timeout_s = 90\n", 90.0),
+        ("openai-compatible", "http://[::1]:11434/v1", "[ollama]\nread_timeout_s = 90.5\n", 90.5),
+        ("ollama", "https://ollama.example.invalid/v1", "[ollama]\nread_timeout_s = 90\n", 60.0),
+        ("vllm", "http://localhost:8000/v1", "[ollama]\nread_timeout_s = 90\n", 60.0),
+    ],
+)
+def test_ollama_read_timeout(mock, monkeypatch, tmp_path, vendor, url, setting, read):
+    seen = mock(lambda _: sse([{"choices": [{"delta": {"content": "done\n"}}]}]))
+    monkeypatch.delenv(f"FREEFALL_{vendor.upper().replace('-', '_')}_BASE_URL", raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text(f'[base_urls]\n{vendor} = "{url}"\n{setting}', encoding="utf-8")
+    provider = get_provider(f"{vendor}:demo", load_config(path))
+
+    assert collect(provider) == ["done\n"]
+    assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": read, "write": 30.0, "pool": 10.0}
+    assert _http.client().timeout.read == 60.0
 
 
 def test_deepseek_stream(mock, monkeypatch):

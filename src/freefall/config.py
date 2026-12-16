@@ -379,16 +379,26 @@ def _checked(key: str, current: Any, value: Any) -> Any:
 
 
 def _checked_ollama(value: Any) -> dict[str, Any]:
-    """[ollama] table: think = true | false | ["model", ...]."""
+    """Validate the thinking control and optional local read timeout."""
     if not isinstance(value, dict):
         raise ValueError(f"config 'ollama' must be a table, got {value!r}")
     think = value.get("think", False)
     if not (isinstance(think, bool) or (isinstance(think, list) and all(isinstance(m, str) for m in think))):
         raise ValueError(f"config 'ollama.think' must be true, false or a list of model names, got {think!r}")
-    unknown = sorted(set(value) - {"think"})
+    unknown = sorted(set(value) - {"think", "read_timeout_s"})
     if unknown:
         raise ValueError(f"config 'ollama' has unknown keys: {', '.join(unknown)}")
-    return dict(value)
+    result = dict(value)
+    if "read_timeout_s" in result:
+        key = "ollama.read_timeout_s"
+        try:
+            seconds = _checked(key, 0.0, result["read_timeout_s"])
+        except OverflowError:
+            raise ValueError(f"config {key!r} must be positive and finite") from None
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError(f"config {key!r} must be positive and finite")
+        result["read_timeout_s"] = seconds
+    return result
 
 
 def _apply(cfg: Config, data: dict[str, Any]) -> None:
