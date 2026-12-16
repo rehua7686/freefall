@@ -85,9 +85,54 @@ import FreefallCore
         for (answer, want) in cases {
             let t = Tree()
             t.focusedApp = answer
-            #expect(SecureFieldMask.focusedField(.screen(front: 42), t.ops) == want)
+            #expect(SecureFieldMask.focusedField(.screen(front: nil), t.ops) == want)
             #expect(t.log == ["focusedApp"])  // nothing else is asked
         }
+        let t = Tree()
+        t.focusedApp = .failed(.apiDisabled)
+        #expect(SecureFieldMask.focusedField(.screen(front: 42), t.ops) == .noAccess)
+        #expect(t.log == ["focusedApp"])  // a disabled API is never retried on the app
+    }
+
+    /// A system-wide AX error (-25204 here) falls back to the frontmost app's
+    /// element, then asks that app for its focused element like Private mode.
+    @Test func aFailedSystemWideReadFallsBackToTheFrontApp() {
+        let t = Tree()
+        t.focusedApp = .failed(.cannotComplete)
+        t.focused[42] = .value(10)
+        t.field(10, secure: true)
+        #expect(SecureFieldMask.focusedField(.screen(front: 42), t.ops) == .secure(Self.box))
+        #expect(Array(t.log.prefix(4)) == ["focusedApp", "app 42", "timeout 42", "focused 42"])
+
+        let plain = Tree()
+        plain.focusedApp = .failed(.cannotComplete)
+        plain.focused[42] = .value(10)
+        plain.field(10, secure: false)
+        #expect(SecureFieldMask.focusedField(.screen(front: 42), plain.ops) == .none)
+    }
+
+    @Test func aFallbackThatFailsAlsoHoldsTheFrame() {
+        let t = Tree()
+        t.focusedApp = .failed(.cannotComplete)
+        t.focused[42] = .failed(.cannotComplete)
+        #expect(SecureFieldMask.focusedField(.screen(front: 42), t.ops) == .unknown)
+    }
+
+    @Test func aFailedSystemWideReadWithoutAFrontAppStillHoldsTheFrame() {
+        let t = Tree()
+        t.focusedApp = .failed(.cannotComplete)
+        #expect(SecureFieldMask.focusedField(.screen(front: nil), t.ops) == .unknown)
+        #expect(t.log == ["focusedApp"])
+    }
+
+    @Test func aFallbackIntoAWebPageUsesThePagesPath() {
+        let t = page()
+        t.focusedApp = .failed(.cannotComplete)
+        t.focused[42] = .value(2)
+        t.focused[2] = .value(10)
+        t.field(10, secure: true)
+        #expect(SecureFieldMask.focusedField(.screen(front: 42), t.ops) == .secure(Self.box))
+        #expect(Array(t.log.prefix(3)) == ["focusedApp", "app 42", "timeout 42"])
     }
 
     // MARK: F12

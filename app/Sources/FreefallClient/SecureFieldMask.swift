@@ -273,10 +273,15 @@ public final class SecureFieldMask: @unchecked Sendable {
     /// application, never the system-wide element for the focused element:
     /// the application element gets the messaging timeout first, so a hung
     /// app answers within it (the system-wide element keeps the default).
+    /// When the system-wide element cannot name the focused application,
+    /// the frontmost app's element is asked instead; a disabled API stays
+    /// `noAccess` and fails closed.
     static func focusedField<E>(_ scope: Scope, _ ax: AXOps<E>) -> FocusedField {
         let app: AXRead<E>
         switch scope {
-        case .screen: app = ax.focusedApp()
+        case .screen(let front):
+            let read = ax.focusedApp()
+            if case .failed(let e) = read, e != .apiDisabled, let front { app = .value(ax.app(front)) } else { app = read }
         case .app(let pid): app = .value(ax.app(pid))
         }
         let focus: AXRead<E>
