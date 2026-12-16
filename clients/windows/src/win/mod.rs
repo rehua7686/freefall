@@ -30,10 +30,11 @@ pub fn init() -> Result<(), String> {
     Ok(())
 }
 
-/// The app instance for `--private NAME`: the process of the topmost visible
-/// window whose executable is NAME.exe.
-pub fn find_target(name: &str) -> Result<TargetBinding, String> {
-    winlist::find_target(&probe::windows(), name, &probe::image_path)
+/// The app instance for `--private NAME` (the executable) or `--private
+/// pid:N` (one process): the process of the topmost visible window, or of
+/// the named pid.
+pub fn find_target(spec: &str) -> Result<TargetBinding, String> {
+    winlist::find_target(&probe::windows(), spec, &probe::image_path)
 }
 
 /// Capture, UI Automation, input and the process probe. `target` is the
