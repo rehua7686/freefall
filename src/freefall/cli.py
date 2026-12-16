@@ -1368,8 +1368,10 @@ def build_parser() -> argparse.ArgumentParser:
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
     mcp.set_defaults(func=cmd_mcp)
+    from .local_model import add_parser as add_local_model_parser
     from .update import add_parser as add_update_parser
 
+    add_local_model_parser(sub)
     add_update_parser(sub)  # freefall update check|download (design: src/freefall/update.py)
 
     notes = sub.add_parser("notes", help="per-app notes: instructions the model follows in one app only")
