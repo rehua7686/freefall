@@ -53,6 +53,20 @@ import Testing
         ensure(b, url: "ws://127.0.0.1:\(port)/v1/session", spec: spec, keys: keys)
     }
 
+    /// The same with a custom endpoint handed to the brain as environment.
+    func ensure(_ b: BrainProcess, port: Int, spec: String, keys: @escaping () -> [String: String],
+                baseURLs: @escaping () -> [String: String]) -> BrainProcess.Outcome {
+        let lock = NSLock()
+        var out: BrainProcess.Outcome?
+        b.ensure(brainURL: "ws://127.0.0.1:\(port)/v1/session", providerSpec: spec, keys: keys,
+                 baseURLs: baseURLs) { o in lock.withLock { out = o } }
+        let deadline = Date().addingTimeInterval(30)
+        while lock.withLock({ out }) == nil, Date() < deadline {
+            if Thread.isMainThread { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } else { Thread.sleep(forTimeInterval: 0.02) }
+        }
+        return lock.withLock { out } ?? .failed("timeout")
+    }
+
     /// argv of a running process (KERN_PROCARGS2), what `ps` shows.
     func arguments(of pid: pid_t) -> [String] {
         var mib = [CTL_KERN, KERN_PROCARGS2, pid]
@@ -193,6 +207,23 @@ import Testing
         key = "sk-or-v1-second-\(UUID().uuidString)"
         #expect(ensure(b, port: port, spec: "fake:demo", keys: { ["OPENROUTER_API_KEY": key] }) == .started)
         #expect(b.process?.processIdentifier != first, "a new key restarts the brain")
+        b.stop()
+    }
+
+    @Test(.enabled(if: BrainProcessTests.hasVenv)) func changedEndpointRestartsOurBrain() throws {
+        let b = repoBrain("endpoint")
+        let port = freePort()
+        var url = "https://gateway.example.net/v1"
+        func go() -> BrainProcess.Outcome {
+            ensure(b, port: port, spec: "fake:demo", keys: { [:] }, baseURLs: { ["anthropic": url] })
+        }
+        #expect(go() == .started, "log: \(b.logTail())")
+        let first = try #require(b.process?.processIdentifier)
+        #expect(go() == .started)
+        #expect(b.process?.processIdentifier == first, "same endpoint, same brain")
+        url = "https://gateway.example.net/v2"
+        #expect(go() == .started)
+        #expect(b.process?.processIdentifier != first, "a new endpoint restarts the brain")
         b.stop()
     }
 

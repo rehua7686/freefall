@@ -37,7 +37,10 @@ extension OnboardingView {
         let model = provider == state.provider ? state.model : BrainLaunch.provider(named: provider).defaultModel
         let r = Disclosure.recipients(provider: provider, model: model, liveProvider: nil,
                                       openAIKey: state.keyIsSaved("OPENAI_API_KEY"),
-                                      localBaseURL: state.localBaseURL, voiceLocal: state.voiceStaysLocal)
+                                      localBaseURL: state.localBaseURL,
+                                      customBaseURL: state.effectiveCustomBaseURL(for: provider),
+                                      customEndpointUnknown: state.customBaseURLUnknown(for: provider),
+                                      voiceLocal: state.voiceStaysLocal)
         return r.isEmpty ? "Data stays on this Mac" : "Data goes to \(Disclosure.list(r))"
     }
 
@@ -47,6 +50,11 @@ extension OnboardingView {
         if state.provider != before {
             keyDraft = KeychainDraft()
             keyCheck = .idle
+            // Seed from the newly selected provider right away: the Endpoint
+            // row stays mounted across provider switches, so its onAppear
+            // will not run again to fill the field.
+            endpointDraft = state.endpoints[state.provider] ?? ""
+            endpointSeeded = true
         }
     }
 
@@ -187,6 +195,7 @@ extension OnboardingView {
                                 .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                         } else {
                             keyRow
+                            endpointRow
                         }
                         modelRow
                         Text(dataLine(state.provider)).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink)
@@ -251,6 +260,85 @@ extension OnboardingView {
         }
     }
 
+    // MARK: Custom endpoint
+
+    /// The endpoint draft passes the brain's rule (`check_base_url` in
+    /// src/freefall/config.py): http or https, no credentials in the URL,
+    /// cleartext http only to this Mac (or with the env override).
+    var endpointOK: Bool {
+        KeyCheck.brainAllows(baseURL: endpointDraft, allowCleartext: Self.allowCleartextBaseURL)
+    }
+
+    static var allowCleartextBaseURL: Bool {
+        ProcessInfo.processInfo.environment["FREEFALL_ALLOW_CLEARTEXT_BASE_URL"] == "1"
+    }
+
+    /// Apply the endpoint draft: save it (an empty draft clears the saved
+    /// one) and restart a running brain so requests go there. A pending key
+    /// check is dropped too: its answer was for the previous endpoint.
+    func saveEndpoint() {
+        guard KeyCheck.route(state.provider) != nil else { return }
+        keyCheck = .idle
+        if endpointDraft.isEmpty {
+            state.setEndpoint("", for: state.provider)
+        } else if endpointOK {
+            state.setEndpoint(endpointDraft, for: state.provider)
+        }
+    }
+
+    /// Where this provider's requests go instead of its company's own API:
+    /// a gateway or proxy the user runs or trusts. Only providers with a key
+    /// check offer it; Local is Ollama on this Mac, and the ChatGPT plan uses
+    /// the Codex CLI's own sign-in.
+    @ViewBuilder var endpointRow: some View {
+        if let route = KeyCheck.route(state.provider) {
+            let saved = state.endpoints[state.provider] ?? ""
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Text("Endpoint").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                    if !saved.isEmpty && saved == endpointDraft {
+                        OBStatusTag(on: true, onText: "Using your endpoint")
+                        Button("Clear") {
+                            endpointDraft = ""
+                            saveEndpoint()
+                        }
+                        .buttonStyle(OBTextButton(accent: true))
+                            .obControl("Clear endpoint", hint: "Sends \(chosen.name) requests to its own API again")
+                    } else {
+                        Group {
+                            if isStatic {
+                                OBFieldLook(text: endpointDraft.isEmpty ? route.base : endpointDraft,
+                                            placeholder: endpointDraft.isEmpty, mono: true).frame(width: 220)
+                            } else {
+                                TextField(route.base, text: $endpointDraft)
+                                    .font(.system(.body, design: .monospaced)).textFieldStyle(.roundedBorder)
+                                    .frame(width: 220)
+                                    .onSubmit(saveEndpoint)
+                            }
+                        }
+                        .obControl("Endpoint", hint: "Optional. Leave empty for \(chosen.name)'s own API. With a URL here, the key, your screen and your voice go to that endpoint: a gateway or a proxy. Return applies it.")
+                        Button(endpointDraft.isEmpty && !saved.isEmpty ? "Clear" : "Use", action: saveEndpoint)
+                            .buttonStyle(OBSecondaryButton())
+                            .disabled(!endpointDraft.isEmpty && !endpointOK)
+                            .obControl("Use endpoint", hint: "Sends \(chosen.name) requests to this URL instead of its own API")
+                    }
+                }
+                if !endpointDraft.isEmpty && !endpointOK {
+                    Label("Enter an http:// or https:// URL without a name or password in it. Plain http is allowed only for this Mac, or set FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout).foregroundStyle(OB.ink).fixedSize(horizontal: false, vertical: true)
+                        .obLabel("Endpoint problem")
+                }
+            }
+            .onAppear {
+                if !endpointSeeded {
+                    endpointSeeded = true
+                    endpointDraft = saved
+                }
+            }
+        }
+    }
+
     var modelRow: some View {
         HStack(spacing: 10) {
             Text("Model").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
@@ -275,12 +363,15 @@ extension OnboardingView {
         let provider = chosen.name, key = keyDraft.value
         keyCheck = .checking
         Task { @MainActor in
-            // Where the brain will send this key: a custom base URL (a gateway) when one is set.
-            let base = KeyCheck.vendor(provider: provider).flatMap { state.brainBaseURL(vendor: $0) }
-            let cleartext = ProcessInfo.processInfo.environment["FREEFALL_ALLOW_CLEARTEXT_BASE_URL"] == "1"
+            // Where the brain will send this key: a custom base URL (a
+            // gateway) when one is set, in the app or for the brain.
+            let base = state.customBaseURL(for: provider)
+            let cleartext = Self.allowCleartextBaseURL
             let verdict = await KeyCheck.check(provider: provider, key: key, baseURL: base, allowCleartext: cleartext,
                                                send: Self.send)
-            guard state.provider == provider, keyDraft.value == key else { return }  // changed meanwhile
+            // Changed meanwhile (the key, or the endpoint the check went to)?
+            guard state.provider == provider, keyDraft.value == key,
+                  state.customBaseURL(for: provider) == base else { return }
             keyCheck = .done(verdict)
             if verdict.saves { saveKey() }
         }

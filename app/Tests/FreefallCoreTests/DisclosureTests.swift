@@ -273,4 +273,67 @@ import Testing
         #expect(priv?["capture"] as? String == "app")
         #expect(priv?["confirmations"] as? Bool == false)
     }
+
+    @Test func customEndpointNamesTheGatewayInTheDisclosure() {
+        // A remote gateway is named after the company, so the user knows where
+        // the key, the screen and the voice really go.
+        #expect(Disclosure.recipients(provider: "Anthropic", liveProvider: nil, openAIKey: false,
+                                       customBaseURL: "https://gateway.example.net/v1")
+            == ["Anthropic via gateway.example.net"])
+        // A local proxy keeps the company name alone: nothing new leaves the Mac.
+        #expect(Disclosure.recipients(provider: "Anthropic", liveProvider: nil, openAIKey: false,
+                                       customBaseURL: "http://127.0.0.1:4146/v1") == ["Anthropic"])
+        // A router keeps the routed model and gains the gateway.
+        #expect(Disclosure.recipients(provider: "OpenRouter", model: "google/gemini-3.1-flash-lite", liveProvider: nil,
+                                       openAIKey: false, customBaseURL: "https://gw.example.com/api/v1")
+            == ["OpenRouter (Google model) via gw.example.com"])
+        #expect(Disclosure.gatewayHost("https://gateway.example.net/v1") == "gateway.example.net")
+        #expect(Disclosure.gatewayHost("http://localhost:8000/v1") == nil)  // this Mac
+        #expect(Disclosure.gatewayHost("http://[::1]:9000/v1") == nil)  // this Mac
+        #expect(Disclosure.gatewayHost("  ") == nil)
+        #expect(Disclosure.gatewayHost(nil) == nil)
+        // Per-app notes name the gateway the same way.
+        #expect(Disclosure.notesRecipient(provider: "Anthropic", model: nil, localBaseURL: nil,
+                                          customBaseURL: "https://gw.example.com/v1") == "Anthropic via gw.example.com")
+    }
+
+    @Test func inlineTOMLTableIsRead() {
+        // The inline table form the line scanner missed: the brain's tomllib
+        // sets base_urls.anthropic from it, so the disclosure must name it too.
+        #expect(Disclosure.baseURL(vendor: "anthropic", env: [:],
+                                   configText: "base_urls = { anthropic = \"https://one.example/v1\" }\n")
+            == "https://one.example/v1")
+        // Multi-line tables and nested braces.
+        let multi = "base_urls = {\n  anthropic = \"https://multi.example/v1\",\n  ollama = 'http://gpu-box/v1',\n}\n"
+        #expect(Disclosure.baseURL(vendor: "anthropic", env: [:], configText: multi) == "https://multi.example/v1")
+        #expect(Disclosure.baseURL(vendor: "ollama", env: [:], configText: multi) == "http://gpu-box/v1")
+        // Several vendors on one line: the right one is picked.
+        #expect(Disclosure.baseURL(vendor: "anthropic", env: [:],
+                                   configText: "base_urls = { openai = \"https://o.example/v1\", anthropic = \"https://a.example/v1\" }\n")
+            == "https://a.example/v1")
+        // Dash variant (Python normalises dashes in keys) and a quoted section name.
+        #expect(Disclosure.baseURL(vendor: "openai", env: [:],
+                                   configText: "base-urls = { openai = \"https://dash.example/v1\" }\n")
+            == "https://dash.example/v1")
+        #expect(Disclosure.baseURL(vendor: "openai", env: [:],
+                                   configText: "[base-urls]\nopenai = \"https://dashsec.example/v1\"\n")
+            == "https://dashsec.example/v1")
+        // Only another vendor configured: nothing for this one.
+        #expect(Disclosure.resolveBaseURL(vendor: "anthropic", env: [:],
+                                          configText: "base_urls = { openai = \"https://o.example/v1\" }\n")
+            == .nothing)
+    }
+
+    @Test func unreadableBaseURLsFailsClosed() {
+        // A form the scanner cannot read names "your configured endpoint",
+        // so sharing asks for acceptance first.
+        #expect(Disclosure.resolveBaseURL(vendor: "anthropic", env: [:], configText: "base_urls = \"anthropic\"\n")
+            == .unknown)
+        #expect(Disclosure.recipients(provider: "Anthropic", liveProvider: nil, openAIKey: false,
+                                      customEndpointUnknown: true)
+            == ["Anthropic", "your configured endpoint"])
+        #expect(Disclosure.notesRecipient(provider: "Anthropic", model: nil, localBaseURL: nil,
+                                          customEndpointUnknown: true) == "your configured endpoint")
+        // An unreadable entry fails closed for notes too, with a router.
+    }
 }

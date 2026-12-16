@@ -153,6 +153,15 @@ final class AppState: ObservableObject {
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
     @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
+    /// Custom endpoints per provider name (Settings > Brain and onboarding):
+    /// where that provider's requests go instead of the company's own API (a
+    /// gateway or proxy). Kept in UserDefaults (a URL is not a secret) and
+    /// handed to the brain the app starts as FREEFALL_<VENDOR>_BASE_URL.
+    @Published var endpoints: [String: String] {
+        didSet {
+            if let data = try? JSONEncoder().encode(endpoints) { defaults.set(data, forKey: "providerEndpoints") }
+        }
+    }
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall never asks. Sent to the brain in session.create.
@@ -390,6 +399,7 @@ final class AppState: ObservableObject {
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
         provider = d.string(forKey: "provider") ?? "OpenAI"
         model = d.string(forKey: "model") ?? "gpt-6-luna"
+        endpoints = (try? JSONDecoder().decode([String: String].self, from: d.data(forKey: "providerEndpoints") ?? Data())) ?? [:]
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -476,24 +486,107 @@ final class AppState: ObservableObject {
     func recipients(includeLive: Bool) -> [String] {
         Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
+                              customBaseURL: effectiveCustomBaseURL, customEndpointUnknown: customBaseURLUnknown,
                               voiceLocal: voiceStaysLocal)
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
     var localBaseURL: String? { brainBaseURL(vendor: "ollama") }
 
+    /// True when Freefall itself starts the brain on this Mac. When the
+    /// brain URL points elsewhere, or auto-start is off, an endpoint saved
+    /// in the app never reaches that brain, so the disclosure names the
+    /// company only (what an external brain does with its own environment
+    /// and its own config the app cannot vouch for).
+    var managedBrain: Bool { autoStartBrain && BrainLaunch.localEndpoint(brainURL) != nil }
+
+    private func brainConfigText() -> String? {
+        try? String(contentsOf: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/freefall/config.toml"), encoding: .utf8)
+    }
+
     /// A vendor's custom base URL as the brain will read it (environment, then
     /// its config file); nil for the company's own API. The onboarding key
     /// check sends the key there, as the brain will.
     func brainBaseURL(vendor: String) -> String? {
-        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/freefall/config.toml")
-        return Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment,
-                                  configText: try? String(contentsOf: config, encoding: .utf8))
+        Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment,
+                           configText: brainConfigText())
+    }
+
+    /// Where the connection used NOW sends a named provider's traffic instead
+    /// of its company's own API: a saved override only when Freefall starts
+    /// the brain on this Mac; the environment or the brain's config file
+    /// likewise (only for the selected provider, and only on this machine).
+    /// nil for an external or remote brain, and for the company's own API.
+    func effectiveCustomBaseURL(for name: String) -> String? {
+        managedBrain ? customBaseURL(for: name) : nil
+    }
+    var effectiveCustomBaseURL: String? { effectiveCustomBaseURL(for: provider) }
+
+    /// Fail closed: the brain's config configures `base_urls` for the named
+    /// provider's vendor in a form the app cannot read, so the gateway's host
+    /// cannot be named. Only for the managed brain; an external one is named
+    /// as the company (the app cannot vouch for it either way).
+    func customBaseURLUnknown(for name: String) -> Bool {
+        guard managedBrain else { return false }
+        if let vendor = KeyCheck.vendor(provider: name) {
+            let own = endpoints[name]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !own.isEmpty { return false }  // the app knows exactly where its own override points
+            guard name == provider else { return false }  // the environment applies to the selected provider
+            return Disclosure.resolveBaseURL(vendor: vendor, env: ProcessInfo.processInfo.environment,
+                                             configText: brainConfigText()) == .unknown
+        }
+        guard name == provider else { return false }
+        return Disclosure.resolveBaseURL(vendor: "ollama", env: ProcessInfo.processInfo.environment,
+                                         configText: brainConfigText()) == .unknown
+    }
+    var customBaseURLUnknown: Bool { customBaseURLUnknown(for: provider) }
+
+    /// Where a named provider's requests go instead of its company's own API:
+    /// the endpoint saved in the app for it, else (only while it is the
+    /// selected provider) the environment or the brain's config file. nil for
+    /// the company's own API. This is what the brain the app starts gets as
+    /// FREEFALL_<VENDOR>_BASE_URL, what the key check uses, and what the
+    /// disclosure names.
+    func customBaseURL(for name: String) -> String? {
+        guard let r = KeyCheck.route(name) else { return nil }  // providers with a key check only
+        let own = endpoints[name]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let base = !own.isEmpty ? own : (name == provider ? brainBaseURL(vendor: r.vendor) : nil)
+        guard let base else { return nil }
+        let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return trimmed == r.base ? nil : base
+    }
+
+    /// Save (or clear, when empty) a provider's custom endpoint, then restart
+    /// the brain we started so it sends there.
+    func setEndpoint(_ url: String, for name: String) {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            endpoints[name] = nil
+        } else {
+            endpoints[name] = trimmed
+        }
+        brainSettingsChanged()
+    }
+
+    /// The custom endpoint env the brain we start gets: only the selected
+    /// provider's, so an endpoint saved for a provider that is not selected
+    /// stays dormant (the OpenAI key it still gets for voice keeps going to
+    /// OpenAI unless OpenAI itself is selected). Any endpoint the user saved
+    /// for the selected provider is passed as-is, even when it equals the
+    /// company's own API: it then overrides an inherited FREEFALL_*_BASE_URL
+    /// from the app's environment, so the child sends where the user chose.
+    var childBaseURLs: [String: String] {
+        guard let vendor = KeyCheck.vendor(provider: provider) else { return [:] }
+        let own = endpoints[provider]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return own.isEmpty ? [:] : [vendor: own]
     }
 
     /// Who receives per-app notes (the planner only), named like the disclosure.
     var notesRecipient: String? {
-        Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
+        Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL,
+                                  customBaseURL: effectiveCustomBaseURL,
+                                  customEndpointUnknown: customBaseURLUnknown)
     }
 
     var disclosureText: String {
@@ -652,8 +745,12 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.keyAccountsForBrain
         let read = self.brainKeys
+        // One settings snapshot: spec, arguments and endpoints as they are
+        // now, so a provider switch mid-launch cannot mix one provider's
+        // spec with another's endpoint.
+        let urls = self.childBaseURLs
         self.brain.ensure(brainURL: url, providerSpec: self.providerSpec, arguments: self.brainArguments,
-                          keys: { read(accounts) }, done: done)
+                          keys: { read(accounts) }, baseURLs: { urls }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a

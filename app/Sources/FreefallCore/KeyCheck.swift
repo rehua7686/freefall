@@ -38,14 +38,16 @@ public enum KeyCheck {
 
     /// The brain's vendor and default base URL for a provider (src/freefall/config.py
     /// DEFAULT_BASE_URLS), the check's path under it and the key's header.
-    struct Route {
-        let vendor: String
-        let base: String
+    public struct Route {
+        public let vendor: String
+        public let base: String
         let path: String
         let headers: (String) -> [String: String]
     }
 
-    static func route(_ provider: String) -> Route? {
+    /// Providers that can point at a custom endpoint (a gateway or proxy):
+    /// the ones with a key to check. nil for Local, ChatGPT and Demo.
+    public static func route(_ provider: String) -> Route? {
         let bearer: (String) -> [String: String] = { ["Authorization": "Bearer \($0)"] }
         switch provider {
         case "OpenAI": return Route(vendor: "openai", base: "https://api.openai.com/v1", path: "/models", headers: bearer)

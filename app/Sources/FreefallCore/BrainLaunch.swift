@@ -84,18 +84,28 @@ public enum BrainLaunch {
     /// the WebSocket), plus the key names (never values) so the brain can say
     /// where its key came from, plus the exit-with-app switch: the brain quits
     /// when the app closes its stdin, so a crashed app never leaves a brain
-    /// with stale keys behind.
+    /// with stale keys behind. `baseURLs` overrides where a vendor's key and
+    /// frames go (`FREEFALL_<VENDOR>_BASE_URL`, read by `Config.base_url`):
+    /// an endpoint the user set in the app wins over the app's own
+    /// environment and the brain's config file.
     public static func childEnvironment(base: [String: String], keys: [String: String],
-                                        ownerToken: String? = nil) -> [String: String] {
+                                        baseURLs: [String: String] = [:], ownerToken: String? = nil) -> [String: String] {
         var env = base
         env.removeValue(forKey: ownerTokenEnv)  // only the token made for this launch
         let given = keys.filter { !$0.value.isEmpty }
         for (k, v) in given { env[k] = v }
+        for (vendor, url) in baseURLs where !url.isEmpty { env[baseURLEnv(vendor: vendor)] = url }
         if let ownerToken { env[ownerTokenEnv] = ownerToken }
         env["FREEFALL_APP_KEYS"] = given.keys.sorted().joined(separator: ",")
         env["FREEFALL_EXIT_WITH_APP"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         return env
+    }
+
+    /// The environment variable the brain reads a vendor's custom base URL
+    /// from (`Config.base_url_unchecked`): FREEFALL_ANTHROPIC_BASE_URL.
+    public static func baseURLEnv(vendor: String) -> String {
+        "FREEFALL_" + vendor.uppercased().replacingOccurrences(of: "-", with: "_") + "_BASE_URL"
     }
 
     /// The brain reads its owner token from here once at start and removes

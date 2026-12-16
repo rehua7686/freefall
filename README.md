@@ -227,6 +227,8 @@ Every ad-hoc build has a new signature, and macOS ties Screen Recording, Accessi
 
 When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, as its environment: never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the popover says what to run. The brain's log is `~/Library/Logs/Freefall/brain.log`.
 
+Each provider with a key also has an optional **Endpoint** (onboarding's *Configure manually* and Settings > Brain): a base URL that sends that provider's requests, key and frames to your own gateway or proxy instead of the company's own API. It uses the same shape the brain's config file does (`FREEFALL_<VENDOR>_BASE_URL`, so Anthropic's URL ends in `/v1` and the brain appends `/messages`), it must be `http://` or `https://` without credentials (plain `http` only to this Mac, or set `FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1`), and the disclosure names the gateway's host. Changing or clearing it restarts the brain, like a key does. An endpoint saved for a provider that is not selected stays stored but unused.
+
 To run the brain yourself (another port, a remote machine, your own keys from the environment), start it first and the app uses it as is, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `freefall serve`:
 
 ```bash

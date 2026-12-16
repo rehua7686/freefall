@@ -22,6 +22,9 @@ struct OnboardingView: View {
     @ViewState var flow: OnboardingFlow
     @ViewState var keyDraft = KeychainDraft()
     @ViewState var keyCheck: KeyCheckPhase = .idle
+    /// The Endpoint row's text, seeded from the saved value when it appears.
+    @ViewState var endpointDraft = ""
+    @ViewState var endpointSeeded = false
     @ViewState var manualOpen: Bool?
     @ViewState var apps: [String] = []
     @ViewState var guide: GuidePhase

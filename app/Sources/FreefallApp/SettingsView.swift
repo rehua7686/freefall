@@ -175,6 +175,7 @@ struct SettingsView: View {
                     Picker("", selection: Binding(get: { state.provider }, set: { name in
                         state.provider = name
                         state.model = BrainLaunch.provider(named: name).defaultModel
+                        seedEndpoint()
                         state.brainSettingsChanged()
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
@@ -183,7 +184,37 @@ struct SettingsView: View {
                         .onSubmit { state.brainSettingsChanged() }
                 }
             }
+            if let route = KeyCheck.route(state.provider) {
+                LabeledContent("Endpoint") {
+                    HStack {
+                        TextField(route.base, text: $endpointDraft)
+                            .font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
+                            .onSubmit(applyEndpoint)
+                        Button(endpointDraft.isEmpty && !(state.endpoints[state.provider] ?? "").isEmpty ? "Clear" : "Apply",
+                               action: applyEndpoint)
+                            .disabled(!endpointDraft.isEmpty && !endpointOK)
+                        if let host = Disclosure.gatewayHost(state.endpoints[state.provider]) {
+                            Text("via \(host)").font(T.caption).foregroundStyle(P.ink2)
+                        }
+                    }
+                }
+                if !endpointDraft.isEmpty && !endpointOK {
+                    Text("Enter an http:// or https:// URL without a name or password in it. Plain http is allowed only for this Mac, or set FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1.")
+                        .font(T.callout).foregroundStyle(P.ink)
+                }
+                Text("Optional. Leave empty for \(state.provider)'s own API. With a URL here, the key, your screen and your voice go to that endpoint: a gateway or a proxy.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
             ChatGPTPlanRow(state: state)
+        }
+        .onAppear {
+            seedEndpoint()
+        }
+        .onChange(of: state.provider) { _, _ in
+            seedEndpoint()
+        }
+        .onChange(of: state.endpoints) { _, _ in
+            seedEndpoint()
         }
     }
 
@@ -204,6 +235,32 @@ struct SettingsView: View {
 
     @ViewState var keyDraft = KeychainDraft()
     @ViewState var keyAccount = "OPENAI_API_KEY"
+    /// The Endpoint row's text; re-seeded from state whenever the pane shows
+    /// and whenever the saved endpoint or the provider changes elsewhere.
+    @ViewState var endpointDraft = ""
+
+    /// Refresh the draft from the saved settings (pane appearance, provider
+    /// switch, an endpoint saved elsewhere such as onboarding).
+    func seedEndpoint() { endpointDraft = state.endpoints[state.provider] ?? "" }
+
+    /// The endpoint draft passes the brain's rule (`check_base_url` in
+    /// src/freefall/config.py): http or https, no credentials, cleartext http
+    /// only to this Mac (or with the env override).
+    var endpointOK: Bool {
+        KeyCheck.brainAllows(baseURL: endpointDraft,
+                             allowCleartext: ProcessInfo.processInfo.environment["FREEFALL_ALLOW_CLEARTEXT_BASE_URL"] == "1")
+    }
+
+    /// Apply the endpoint draft: save it (an empty draft clears the saved
+    /// one) and restart a running brain so requests go there.
+    func applyEndpoint() {
+        guard KeyCheck.route(state.provider) != nil else { return }
+        if endpointDraft.isEmpty {
+            state.setEndpoint("", for: state.provider)
+        } else if endpointOK {
+            state.setEndpoint(endpointDraft, for: state.provider)
+        }
+    }
 
     var models: some View {
         Form {

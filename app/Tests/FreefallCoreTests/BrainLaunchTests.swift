@@ -54,6 +54,29 @@ import Testing
         #expect(a != BrainLaunch.fingerprint([:]))
     }
 
+    @Test func childEnvironmentCarriesTheEndpointTheBrainReads() {
+        // The env var name the brain's Config.base_url_unchecked reads.
+        #expect(BrainLaunch.baseURLEnv(vendor: "anthropic") == "FREEFALL_ANTHROPIC_BASE_URL")
+        #expect(BrainLaunch.baseURLEnv(vendor: "openai-compatible") == "FREEFALL_OPENAI_COMPATIBLE_BASE_URL")
+        let env = BrainLaunch.childEnvironment(base: [:], keys: [:],
+                                               baseURLs: ["anthropic": "https://gateway.example.net/v1"])
+        #expect(env["FREEFALL_ANTHROPIC_BASE_URL"] == "https://gateway.example.net/v1")
+        #expect(env["FREEFALL_APP_KEYS"] == "")  // an endpoint is not a key; nothing is named after it
+        // An app endpoint wins over one inherited from the app's own environment.
+        let override = BrainLaunch.childEnvironment(base: ["FREEFALL_ANTHROPIC_BASE_URL": "https://old.example"],
+                                                    keys: [:], baseURLs: ["anthropic": "https://new.example/v1"])
+        #expect(override["FREEFALL_ANTHROPIC_BASE_URL"] == "https://new.example/v1")
+        // An empty endpoint never overrides what the environment already has.
+        let keep = BrainLaunch.childEnvironment(base: ["FREEFALL_ANTHROPIC_BASE_URL": "https://old.example"],
+                                                keys: [:], baseURLs: ["anthropic": ""])
+        #expect(keep["FREEFALL_ANTHROPIC_BASE_URL"] == "https://old.example")
+        // Two different endpoints never share a fingerprint, so a change restarts the brain.
+        #expect(BrainLaunch.fingerprint(["anthropic": "https://a.example"])
+            != BrainLaunch.fingerprint(["anthropic": "https://b.example"]))
+        #expect(BrainLaunch.fingerprint(["anthropic": "https://a.example"])
+            == BrainLaunch.fingerprint(["anthropic": "https://a.example", "openai": ""]))
+    }
+
     @Test func externalBrainNoteSaysKeysStayInTheApp() {
         let n = BrainLaunch.externalBrainNote(brainURL: "ws://127.0.0.1:8765/v1/session", provider: "OpenRouter", keySaved: true)
         #expect(n.contains("already running") && n.contains("started outside the app") && n.contains("OPENROUTER_API_KEY"))
