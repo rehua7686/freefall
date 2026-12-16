@@ -84,3 +84,61 @@ def test_only_selected_adapter_replaces_its_default(monkeypatch):
     assert cli._ping_specs(cfg) == ["claude:chosen", cli.DEFAULT_PING_MODELS["gemini"]]
     monkeypatch.delenv("TEST_A")
     assert cli._ping_specs(cfg) == [cli.DEFAULT_PING_MODELS["gemini"]]
+
+
+def test_ping_retries_with_larger_budget_for_reasoning_models(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    budgets: list[int] = []
+
+    class FakeProvider:
+        async def stream(self, messages, *, max_tokens: int = 0, **_kwargs):
+            budgets.append(max_tokens)
+            if max_tokens <= 20:
+                yield ""
+                return
+            yield "ok"
+
+    monkeypatch.setattr("freefall.providers.get_provider", lambda spec, cfg: FakeProvider())
+    ok, msg = asyncio.run(cli._ping("openai-compatible:test", SimpleNamespace()))
+    assert ok is True
+    assert "reply 'ok'" in msg
+    assert "retried 512-token budget" in msg
+    assert budgets == [20, 512]
+
+
+def test_ping_does_not_retry_when_20_token_ping_succeeds(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    budgets: list[int] = []
+
+    class FakeProvider:
+        async def stream(self, messages, *, max_tokens: int = 0, **_kwargs):
+            budgets.append(max_tokens)
+            yield "ok"
+
+    monkeypatch.setattr("freefall.providers.get_provider", lambda spec, cfg: FakeProvider())
+    ok, msg = asyncio.run(cli._ping("openai-compatible:test", SimpleNamespace()))
+    assert ok is True
+    assert budgets == [20]
+
+
+def test_ping_fails_when_both_budgets_return_empty(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    budgets: list[int] = []
+
+    class FakeProvider:
+        async def stream(self, messages, *, max_tokens: int = 0, **_kwargs):
+            budgets.append(max_tokens)
+            if False:
+                yield ""
+
+    monkeypatch.setattr("freefall.providers.get_provider", lambda spec, cfg: FakeProvider())
+    ok, msg = asyncio.run(cli._ping("openai-compatible:test", SimpleNamespace()))
+    assert ok is False
+    assert "512-token ping limit" in msg
+    assert budgets == [20, 512]
