@@ -22,7 +22,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from .commands import element_name, element_role, quote
+from .commands import element_name, element_role, px_to_grid, quote
 
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
@@ -113,7 +113,7 @@ class ElementTable:
         for n, el in list(self.elements.items())[:limit]:
             cx, cy = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
             if space == "norm1000":
-                cx, cy = round(cx * 1000 / max(1, self.width)), round(cy * 1000 / max(1, self.height))
+                cx, cy = px_to_grid(cx, self.width), px_to_grid(cy, self.height)
             name = element_name(el)
             line = f"#{n} {element_role(el)}"
             if name:

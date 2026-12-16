@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
+from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN, px_to_grid
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
 from ..types import Frame
 
@@ -349,7 +349,7 @@ def build_context(
     if cursor_px is not None:
         cx, cy = cursor_px
         if grid:
-            cx, cy = round(cx * 1000 / max(1, frame.width)), round(cy * 1000 / max(1, frame.height))
+            cx, cy = px_to_grid(cx, frame.width), px_to_grid(cy, frame.height)
         lines.append(f"Cursor at: {cx} {cy}")
     if elements:
         where = "0-1000 grid" if grid else "px"

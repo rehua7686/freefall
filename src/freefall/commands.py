@@ -566,9 +566,30 @@ GRID = 1000
 
 
 def grid_to_px(value: int, size: int) -> int:
-    """0-1000 grid -> [0, size - 1] pixels (same rule as Gemini computer use)."""
-    v = max(0, min(GRID - 1, value))
-    return max(0, min(size - 1, int(v / GRID * size)))
+    """Map an inclusive grid point to its pixel. The far edge is the last pixel."""
+    if value <= 0 or size <= 0:
+        return 0
+    if value >= GRID:
+        return size - 1
+    return value * size // GRID
+
+
+def px_to_grid(value: int, size: int) -> int:
+    """Choose the planner coordinate that lands closest to this pixel."""
+    if not 0 <= value < size:
+        return round(value * GRID / max(1, size))  # preserve off-screen cursor hints
+    if size <= GRID:
+        # Every pixel is reachable. Round up because grid_to_px rounds down.
+        return (value * GRID + size - 1) // size
+    # On larger frames the grid skips pixels. Pick the nearer neighbour.
+    lo = value * GRID // size
+    left = lo * size // GRID
+    if left == value:
+        return lo
+    right = grid_to_px(lo + 1, size)
+    # On a tie, only the lower pixel may be inside an even-sized control
+    # because its centre is computed as start + length // 2.
+    return lo if value - left <= right - value else lo + 1
 
 
 def grid_len_to_px(value: int, size: int) -> int:

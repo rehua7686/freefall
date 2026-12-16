@@ -136,7 +136,7 @@ def test_prompt_lists_elements_in_the_models_space():
     assert lines[0] == '#1 textfield "Search" @44,18'
     assert lines[2] == '#4 statictext "result-label" = "No search yet" @44,41'
     assert lines[3].endswith("(disabled) @19,68")
-    assert t.lines("norm1000")[1] == '#2 button "Search" @820,188'
+    assert t.lines("norm1000")[1] == '#2 button "Search" @821,188'
     assert "press #N" in system_prompt(elements=True) and "press #N" not in system_prompt()
     f = Frame(jpeg=b"", width=W, height=H, t=0.0)
     ctx = build_context(
