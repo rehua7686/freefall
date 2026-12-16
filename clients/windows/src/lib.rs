@@ -156,6 +156,8 @@ mod tests {
         );
         let private = runner::parse_args(&["--private".to_string(), "notepad".to_string()]).unwrap();
         assert!(disclosure(&private).contains("only the windows of notepad"));
+        let pid = runner::parse_args(&["--private".to_string(), "pid:4242".to_string()]).unwrap();
+        assert!(disclosure(&pid).contains("only the windows of pid:4242"));
     }
 
     #[test]

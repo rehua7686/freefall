@@ -6,18 +6,20 @@ WebSocket like the macOS app does.
 
 ```
 freefall-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
-                 [--mode dry-run|background|guide] [--private APP] [--seconds N]
+                 [--mode dry-run|background|guide] [--private APP|pid:N] [--seconds N]
 freefall-windows --fake ...      # fake backends, any OS: nothing captured or touched
 ```
 
 Dry-run is the default. Full screen is the default capture scope; `--private
 APP` (the executable name, e.g. `notepad`) binds the session to the topmost
-running instance of that app (pid plus process creation time). The client
-prints what it shares before the first frame, and Windows draws its yellow
-capture border around it while the run lasts. `--private WindowsTerminal` is
-refused: its tabs can hold other programs, so the agent could see or type into
-the wrong one. Start a shell in a console window of its own (`conhost.exe
-powershell`) and name the shell. Esc twice stops everything.
+running instance of that app (pid plus process creation time). `--private
+pid:N` binds that exact process instead: two instances of one app, or an
+executable the name does not match. The client prints what it shares before
+the first frame, and Windows draws its yellow capture border around it while
+the run lasts. `--private WindowsTerminal` is refused: its tabs can hold
+other programs, so the agent could see or type into the wrong one. Start a
+shell in a console window of its own (`conhost.exe powershell`) and name the
+shell. Esc twice stops everything.
 
 Command results and replies go to stdout. The exit status is 0 when the task
 is done, when you stopped it with Esc twice, or when there was no `--text`

@@ -202,6 +202,9 @@ fn private_background_session_types_and_presses_through_ui_automation() {
         }
     };
     assert_eq!(target.pid, fx.pid);
+    // The same instance by pid: two instances of one app, or an executable
+    // the name does not match.
+    assert_eq!(win::find_target(&format!("pid:{}", fx.pid)).unwrap(), target);
 
     // A Background session: focus-stealing UIA actions are refused (#747);
     // typing (SetValue) and pressing (Invoke) still run.
