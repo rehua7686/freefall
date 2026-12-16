@@ -148,8 +148,80 @@ def test_serve_without_key_says_who_should_supply_it(monkeypatch):
     monkeypatch.setenv("FREEFALL_APP_KEYS", "")  # started by the app, nothing saved
     assert "not saved in Freefall.app" in serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
     monkeypatch.delenv("FREEFALL_APP_KEYS")  # started by hand
+    monkeypatch.setattr("sys.platform", "darwin")  # Windows has its own wording, below
     note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
     assert "export OPENROUTER_API_KEY=" in note and "reach only the brain the app starts" in note
+
+
+# A brain started by hand on Windows with no planner key: cmd and PowerShell
+# both reject `export`, so the note names the command that works there.
+def _hand_started(monkeypatch, platform):
+    _clear_keys(monkeypatch)
+    for name in ("DASHSCOPE_API_KEY", "MY_MODEL_KEY", "FREEFALL_APP_KEYS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("sys.platform", platform)
+
+
+def test_windows_serve_without_key_points_to_powershell(monkeypatch):
+    _hand_started(monkeypatch, "win32")
+    cfg = Config(provider="openrouter:x/y", decider="openai:gpt-6-luna")
+    notes = serve_notes(cfg)
+    # The other notes and adjustments are the same as everywhere else.
+    assert cfg.decider == "local" and len(notes) == 2 and "offline 'local' checker" in notes[0]
+    assert notes[1] == (
+        "model openrouter:x/y needs OPENROUTER_API_KEY, which is not set: tasks will fail until you set it in "
+        "PowerShell with $env:OPENROUTER_API_KEY = '...' and start this brain again from that same window, "
+        "or pick another model"
+    )
+
+
+def test_windows_serve_names_a_custom_key_env(monkeypatch):
+    _hand_started(monkeypatch, "win32")
+    cfg = Config(provider="openrouter:x/y", decider="local")
+    cfg.set_key_env("openrouter", "MY_MODEL_KEY")
+    (note,) = serve_notes(cfg)
+    assert note.startswith("model openrouter:x/y needs MY_MODEL_KEY, which is not set")
+    assert "$env:MY_MODEL_KEY = '...'" in note and "OPENROUTER_API_KEY" not in note
+    monkeypatch.setenv("MY_MODEL_KEY", FAKE_OR_KEY)
+    assert serve_notes(cfg) == ["model openrouter:x/y uses MY_MODEL_KEY, from this environment"]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_serve_without_key_keeps_export_off_windows(monkeypatch, platform):
+    _hand_started(monkeypatch, platform)
+    assert serve_notes(Config(provider="openrouter:x/y", decider="local")) == [
+        "model openrouter:x/y needs OPENROUTER_API_KEY, which is not set: tasks will fail until you export "
+        "OPENROUTER_API_KEY=... before starting this brain, or pick another model. Keys saved in "
+        "Freefall.app reach only the brain the app starts"
+    ]
+
+
+@pytest.mark.parametrize("supplied", ["", "OPENAI_API_KEY"])
+def test_app_started_brain_on_windows_keeps_the_settings_wording(monkeypatch, supplied):
+    _hand_started(monkeypatch, "win32")
+    monkeypatch.setenv("FREEFALL_APP_KEYS", supplied)  # set at all = the app started this brain
+    assert serve_notes(Config(provider="openrouter:x/y", decider="local")) == [
+        "model openrouter:x/y needs OPENROUTER_API_KEY, which is not saved in Freefall.app: tasks will fail "
+        "until you paste it in Settings > Models or pick another model"
+    ]
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+@pytest.mark.parametrize("provider", ["fake:demo", "ollama:llama3", "local"])
+def test_keyless_models_get_no_key_instruction_on_any_platform(monkeypatch, platform, provider):
+    _hand_started(monkeypatch, platform)
+    notes = "\n".join(serve_notes(Config(provider=provider, decider="local", stt="fake")))
+    assert "$env:" not in notes and "export" not in notes and "needs" not in notes
+
+
+def test_windows_note_never_invents_a_variable_it_does_not_read(monkeypatch):
+    # A key vendor with no configured variable name: "$env:a groq key" would
+    # be one more command PowerShell rejects.
+    _hand_started(monkeypatch, "win32")
+    note = serve_notes(Config(provider="groq:some-model", decider="local"))[0]
+    assert note.startswith("model groq:some-model needs a groq key, which is not set")
+    assert "$env:" not in note and "export" not in note
+    assert "PowerShell" in note and "start this brain again from that same window" in note
 
 
 class _Run:

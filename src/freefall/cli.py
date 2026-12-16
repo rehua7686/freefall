@@ -1511,6 +1511,17 @@ def serve_notes(cfg: Config) -> list[str]:
                 f"model {cfg.provider} needs {env}, which is not saved in Freefall.app: tasks will fail "
                 "until you paste it in Settings > Models or pick another model"
             )
+        elif sys.platform == "win32":
+            # cmd and PowerShell both reject `export`, and a variable set in
+            # one window reaches only a brain started from that window. Name
+            # the variable this brain reads first, a custom key env included.
+            names = cfg.key_envs.get(key_vendor or "", [])
+            name = names[0] if names else env
+            how = f" with $env:{name} = '...'" if names else ""
+            notes.append(
+                f"model {cfg.provider} needs {name}, which is not set: tasks will fail until you set it in "
+                f"PowerShell{how} and start this brain again from that same window, or pick another model"
+            )
         else:
             notes.append(
                 f"model {cfg.provider} needs {env}, which is not set: tasks will fail until you export "
